@@ -1,0 +1,319 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[polish]{babel}
+\usepackage{graphicx}
+\usepackage{tabularx}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{subcaption}
+\usepackage{tikz}
+\usetikzlibrary{positioning, arrows.meta, shapes.geometric}
+\geometry{a4paper, margin=2.5cm}
+
+\title{Raport ze Sprintu 2: podstawowy interfejs, nawigacja, model danych}
+\author{Adam Krzywicki, Wojciech Tobolski}
+
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    {\large \textbf{Politechnika Wrocławska}}\\[0.2cm]
+    {\large Wydział Informatyki i Telekomunikacji}\\[0.2cm]
+    {\large Informatyka stosowana, studia II stopnia}\\[0.5cm]
+
+    {\large Mobilne systemy informatyczne - Projekt}\\[1.5cm]
+
+    {\Large \textbf{Raport ze Sprintu 2: Podstawowy interfejs, nawigacja, model danych}}\\[1.5cm]
+
+    {\LARGE \textbf{Gra przestrzenna o zbieraniu krasnali i podbijaniu PWR-u}}\\[2cm]
+
+    \begin{flushleft}
+        \textbf{Autorzy:}\\
+        Adam Krzywicki \hspace{1cm} Nr albumu: 272523\\
+        Wojciech Tobolski \hspace{0.7cm} Nr albumu: 259357\\
+    \end{flushleft}
+
+    \vspace{2cm}
+
+    \begin{flushleft}
+        \textbf{Prowadzący:}\\
+        dr inż. Zbigniew Telec
+    \end{flushleft}
+
+    \vfill
+    % Data oddania - zaktualizować, jeśli raport zostanie oddany innego dnia.
+    Wrocław, 7 grudnia 2026
+\end{titlepage}
+
+% --- Spis treści ---
+\tableofcontents
+\newpage
+
+\section{Struktura projektu}
+
+W Sprincie~2 powstał szkielet całego systemu: aplikacja mobilna z nawigacją i wszystkimi ekranami z makiet, model danych w PostgreSQL z PostGIS, import danych przestrzennych z OpenStreetMap oraz serwer uruchamiany razem z bazą w kontenerach Docker. Aplikacja działa na danych przykładowych -- połączenie z serwerem jest zakresem Sprintu~3.
+
+\subsection{Repozytorium Git}
+
+Kod aplikacji, serwera, bazy danych i raporty przenieśliśmy do jednego repozytorium. Zastępuje ono repozytorium \texttt{msi-krasnale} podane w raporcie ze Sprintu~1, które zawierało tylko pusty szkielet serwera:\\
+\url{https://github.com/Wojciech-Tobolski/krasnalageddon}
+
+\begin{table}[H]
+\centering
+\caption{Struktura repozytorium}
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Katalog} & \textbf{Zawartość} \\
+\midrule
+\texttt{mobile/} & aplikacja Flutter na Androida (biblioteki zgodne również z iOS) \\
+\texttt{backend/} & serwer Rust/Axum oraz program importujący dane \\
+\texttt{database/} & migracje SQL, zapytania Overpass QL, zrzuty GeoJSON \\
+\texttt{docs/} & wymagania funkcjonalne i niefunkcjonalne \\
+\texttt{raporty/} & raporty ze sprintów w \LaTeX{} \\
+\texttt{docker-compose.yml} & baza PostGIS i serwer uruchamiane jednym poleceniem \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\noindent\textbf{Uruchomienie środowiska:}
+\begin{itemize}
+    \item \textbf{Baza i serwer:} \texttt{docker compose up -d --build} uruchamia PostgreSQL z PostGIS oraz serwer, który przy starcie wykonuje migracje bazy. Endpoint \texttt{/health} zwraca stan bazy i liczbę zaimportowanych obiektów.
+    \item \textbf{Import danych:} \texttt{docker compose run --rm importer} wczytuje zrzuty GeoJSON do bazy.
+    \item \textbf{Aplikacja:} \texttt{flutter run} w katalogu \texttt{mobile/}, plik instalacyjny -- \texttt{flutter build apk}.
+\end{itemize}
+
+\section{Model danych}
+
+Model danych realizuje strukturę bazy GIS zaplanowaną w raporcie ze Sprintu~0. Obejmuje wszystkie tabele potrzebne w kolejnych sprintach, także te, które zaczną być wypełniane dopiero po podłączeniu aplikacji do serwera.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  table/.style={draw, rounded corners=2pt, inner sep=0pt, font=\scriptsize, anchor=north},
+  fk/.style={-{Stealth}, thick},
+  lbl/.style={font=\tiny, align=center}
+]
+\node[table] (majors) at (0,0) {\begin{tabular}{l}\textbf{majors}\\\hline id (PK)\\ name\\ short\_name\\ color\end{tabular}};
+\node[table] (players) at (5.3,0) {\begin{tabular}{l}\textbf{players}\\\hline id: UUID (PK)\\ major\_id (FK)\\ token\_hash\\ blocked\_until\\ created\_at\\ last\_seen\_at\end{tabular}};
+\node[table] (positions) at (10.6,0) {\begin{tabular}{l}\textbf{player\_positions}\\\hline id (PK)\\ player\_id (FK)\\ location: Point\\ accuracy\_m\\ is\_mocked\\ received\_at\end{tabular}};
+\node[table] (buildings) at (0,-3.6) {\begin{tabular}{l}\textbf{buildings}\\\hline id (PK)\\ code (unikalny)\\ name\\ osm\_refs\\ geom: MultiPolygon\\ osm\_tags\\ controlling\_major\_id (FK)\\ controlled\_since\end{tabular}};
+\node[table] (inventory) at (5.3,-3.6) {\begin{tabular}{l}\textbf{player\_dwarves}\\\hline player\_id (PK, FK)\\ dwarf\_id (PK, FK)\\ collected\_at\\ building\_id (FK)\\ placed\_at\end{tabular}};
+\node[table] (dwarves) at (10.6,-3.6) {\begin{tabular}{l}\textbf{dwarves}\\\hline id (PK)\\ osm\_type, osm\_id\\ name\\ location: Point\\ osm\_tags\end{tabular}};
+
+\draw[fk] ([yshift=-0.55cm]players.north west) -- node[lbl, above] {major\_id} ([yshift=-0.55cm]majors.north east);
+\draw[fk] ([yshift=-0.55cm]positions.north west) -- node[lbl, above] {player\_id} ([yshift=-0.55cm]players.north east);
+\draw[fk] (buildings.north) -- node[lbl, right] {controlling\_\\major\_id} (majors.south);
+\draw[fk] (inventory.north) -- node[lbl, right] {player\_id} (players.south);
+\draw[fk] ([yshift=-0.55cm]inventory.north west) -- node[lbl, above] {building\_id} ([yshift=-0.55cm]buildings.north east);
+\draw[fk] ([yshift=-0.55cm]inventory.north east) -- node[lbl, above] {dwarf\_id} ([yshift=-0.55cm]dwarves.north west);
+\end{tikzpicture}
+\caption{Schemat bazy danych (PK -- klucz główny, FK -- klucz obcy, strzałki prowadzą od klucza obcego do tabeli, do której się odwołuje).}
+\end{figure}
+
+\begin{description}
+  \item[Typy przestrzenne.] Położenie krasnali i graczy ma typ \texttt{geography(Point)}, a obrysy budynków -- \texttt{geography(MultiPolygon)} w układzie WGS84. Odległości są liczone w metrach, a zapytania o bliskość (\texttt{ST\_DWithin}) i o położenie w budynku (\texttt{ST\_Covers}) korzystają z indeksów GiST.
+  \item[Budynki.] Budynek jest identyfikowany kodem PWr (np. C-13); części jednego budynku zapisane w OSM osobno są łączone w jeden wielokąt. Kierunek kontrolujący budynek jest zapisywany w tabeli, a nie liczony za każdym razem, bo przy remisie budynek zostaje przy dotychczasowym właścicielu.
+  \item[Inwentarz.] Tabela \texttt{player\_dwarves} łączy gracza z zebranym krasnalem. Para (gracz, krasnal) jest kluczem głównym, więc tego samego krasnala nie da się zebrać dwa razy. Wypełnione pole \texttt{building\_id} oznacza krasnala umieszczonego w budynku.
+  \item[Historia pozycji.] Tabela \texttt{player\_positions} posłuży w Sprincie~4 do wykrywania przeskoków. Widok \texttt{building\_major\_counts} zlicza krasnale umieszczone w budynkach przez poszczególne kierunki.
+  \item[Migracje.] Schemat powstaje z wersjonowanych migracji SQL: \texttt{0001\_schema.sql} (tabele i indeksy) oraz \texttt{0002\_majors.sql} (słownik sześciu kierunków z kolorami). Serwer wykonuje je przy starcie (biblioteka sqlx).
+\end{description}
+
+\section{Import danych przestrzennych}
+
+Dane pochodzą z OpenStreetMap. Zapytania Overpass QL i ich wyniki -- zrzuty GeoJSON w formacie eksportu Overpass Turbo -- są zapisane w repozytorium, a skrypt \texttt{fetch\_overpass.py} pozwala je odświeżyć.
+
+\noindent\textbf{Krasnale} to w OSM węzły z tagiem \texttt{artwork\_type=dwarf}. Pomijamy figurki bez nazwy, bo gra pokazuje nazwę każdego krasnala:
+{\small
+\begin{verbatim}
+area["boundary"="administrative"]["admin_level"="8"]["name"="Wrocław"]->.wroclaw;
+node["artwork_type"="dwarf"]["name"](area.wroclaw);
+out body;
+\end{verbatim}
+}
+
+\noindent\textbf{Budynki} wybieramy z obszarów kampusu głównego (obiekty \texttt{amenity=university} ze skrótem PWr), jeśli tag \texttt{ref} lub \texttt{name} zawiera kod budynku. Budynki gospodarcze są pomijane:
+{\small
+\begin{verbatim}
+area["amenity"="university"]["name"="Politechnika Wrocławska"]
+    ["short_name"="PWr"]->.campus;
+(
+  way["building"]["ref"~"^[A-Z]{1,2}-?[0-9]{1,2}[a-z]?(;|$)"](area.campus);
+  way["building"]["name"~"^[A-Z]{1,2}-[0-9]{1,2}[a-z]?( |/|$)"](area.campus);
+  /* to samo dla relacji (budynki z dziedzińcami) */
+)->.coded;
+(.coded; - nwr.coded["building"~"^(service|outbuilding|garage|...)$"];);
+out geom;
+\end{verbatim}
+}
+
+Kody budynków są w OSM zapisane niejednolicie, dlatego program importujący sprowadza je do jednej postaci (tabela~\ref{tab:kody}). Te same reguły stosuje tymczasowo aplikacja, która w tym sprincie czyta zrzuty bezpośrednio.
+
+\begin{table}[H]
+\centering
+\caption{Przykłady normalizacji kodów budynków}
+\label{tab:kody}
+\begin{tabularx}{\textwidth}{X l l}
+\toprule
+\textbf{Tagi w OSM} & \textbf{Kod} & \textbf{Nazwa} \\
+\midrule
+\texttt{ref=A1}, \texttt{name=A-1 / Budynek główny} & A-1 & Budynek główny \\
+\texttt{ref=C3;C4}, \texttt{name=C-3/C-4} & C-3/C-4 & -- \\
+\texttt{name=C-7} & C-7 & -- \\
+\texttt{ref=C-18}, \texttt{name=Strefa Kultury Studenckiej} & C-18 & Strefa Kultury Studenckiej \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Wynik importu}
+\begin{tabularx}{\textwidth}{l c X}
+\toprule
+\textbf{Dane} & \textbf{Liczba} & \textbf{Zakres} \\
+\midrule
+krasnale & 700 & nazwane figurki z całego Wrocławia \\
+budynki & 50 & kampus główny PWr, kody od A-1 do H-14 \\
+kierunki & 6 & słownik z migracji \texttt{0002\_majors.sql} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Import jest idempotentny: krasnale są dopasowywane po identyfikatorze OSM, budynki po kodzie, a rekord zmienia się tylko wtedy, gdy różnią się dane. Drugie uruchomienie importu na tych samych zrzutach zakończyło się wynikiem 0~dodanych, 0~zmienionych i 750~niezmienionych rekordów. Zapytania przestrzenne sprawdziliśmy na zaimportowanych danych: w promieniu 500~m od przykładowej pozycji gracza (wewnątrz budynku C-13) stoją 23~krasnale, najbliższy z nich -- Wykształciuch -- 24~m dalej, a plan zapytania korzysta z indeksu GiST.
+
+\section{Aplikacja mobilna}
+
+\subsection{Struktura aplikacji}
+
+Aplikacja jest napisana we Flutterze. Produktem jest plik APK na Androida w wersji~8.0 lub nowszej, ale korzystamy wyłącznie z bibliotek obsługujących także iOS, żeby w przyszłości uruchomić grę na iPhonie (tabela~\ref{tab:biblioteki}). Kod jest podzielony na \texttt{lib/core} (motyw z kolorami makiet, router, obliczenia geometryczne), \texttt{lib/data} (modele, wczytywanie zrzutów, dane przykładowe, sesja gracza) i \texttt{lib/features} (po jednym katalogu na ekran).
+
+\begin{table}[H]
+\centering
+\caption{Biblioteki aplikacji}
+\label{tab:biblioteki}
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Biblioteka} & \textbf{Zastosowanie} \\
+\midrule
+\texttt{flutter\_map}, \texttt{latlong2} & mapa z kafelkami OpenStreetMap, warstwy budynków i krasnali \\
+\texttt{go\_router} & nawigacja i dolny pasek zakładek \\
+\texttt{flutter\_riverpod} & stan aplikacji: sesja gracza i dane gry \\
+\texttt{shared\_preferences}, \texttt{uuid} & identyfikator UUID i wybrany kierunek zapisane na urządzeniu \\
+\texttt{url\_launcher} & strona z informacją o licencji danych OpenStreetMap \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Nawigacja}
+
+Nawigacja realizuje mapę przejść z raportu ze Sprintu~1 (tabela~\ref{tab:sciezki}). Dopóki gracz nie wybierze kierunku, każda ścieżka prowadzi do ekranu wyboru kierunku, a później aplikacja otwiera się od razu na mapie. Zakładki dolnego paska zachowują swój stan.
+
+\begin{table}[H]
+\centering
+\caption{Ścieżki nawigacji}
+\label{tab:sciezki}
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Ścieżka} & \textbf{Ekran} & \textbf{Uwagi} \\
+\midrule
+\texttt{/onboarding} & Wybór kierunku & tylko przy pierwszym uruchomieniu \\
+\texttt{/map} & Mapa & zakładka dolnego paska \\
+\texttt{/map/building/:code} & Budynek & z mapy lub z inwentarza, z dolnym paskiem \\
+\texttt{/dwarf/:id} & Szczegóły krasnala & pełny ekran, bez dolnego paska \\
+\texttt{/inventory} & Inwentarz & zakładka dolnego paska \\
+\texttt{/stats} & Statystyki & zakładka dolnego paska \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Dane przykładowe}
+
+Do czasu połączenia z serwerem aplikacja korzysta z tych samych zrzutów OSM co baza danych, więc obrysy budynków oraz nazwy i położenie krasnali są prawdziwe. Przykładowe są: pozycja gracza (wewnątrz budynku C-13), zawartość inwentarza (12~zebranych krasnali, w tym 5~umieszczonych w budynkach) oraz stan kontroli budynków (33~budynki należą do sześciu kierunków, 17~jest wolnych). Dane przykładowe są zapisane względem kierunku gracza, więc po wybraniu dowolnego kierunku liczby pozostają spójne, a budynki kierunku gracza są zawsze niebieskie.
+
+\subsection{Ekrany aplikacji}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[t]{0.32\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{img/01_kierunek.png}
+  \caption{Wybór kierunku}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{img/02_mapa.png}
+  \caption{Mapa (ekran główny)}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{img/03_krasnal.png}
+  \caption{Szczegóły krasnala}
+\end{subfigure}
+\caption{Zrzuty ekranu aplikacji: wybór kierunku, mapa i krasnal (emulator Medium Phone, Android~16).}
+\end{figure}
+
+\begin{description}
+  \item[Wybór kierunku (FR4.1--FR4.3).] Przy pierwszym uruchomieniu aplikacja generuje identyfikator UUID w wersji~4 i zapisuje go na urządzeniu; na ekranie widać jego skróconą postać. Lista pokazuje cztery najliczniejsze kierunki, pozostałe po dotknięciu \emph{Pokaż wszystkie kierunki}. Wybrany kierunek od razu przyjmuje kolor niebieski, a przycisk \emph{Dołącz do gry} jest aktywny dopiero po wyborze.
+  \item[Mapa (FR1.1, FR1.2, FR1.4, FR1.10).] Kafelki OpenStreetMap z obrysami 50~budynków kampusu i ich kodami. Budynki kierunku gracza są niebieskie, innych kierunków -- w kolorach tych kierunków, a wolne -- szare z przerywaną krawędzią. Dotknięcie budynku otwiera jego ekran, a dotknięcie pinezki -- szczegóły krasnala. Pozycja gracza z okręgiem zasięgu i karta \emph{Zbierz} korzystają z pozycji przykładowej; odczyt GPS powstanie w Sprincie~3.
+  \item[Szczegóły krasnala (FR2.1).] Nazwa i autor figurki z danych OSM, położenie względem najbliższego budynku, odległość od gracza, zasięg zbierania (30~m) i liczba graczy, którzy zebrali krasnala.
+\end{description}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[t]{0.32\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{img/04_inwentarz.png}
+  \caption{Inwentarz}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{img/05_budynek.png}
+  \caption{Budynek}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{img/06_statystyki.png}
+  \caption{Statystyki terytorium}
+\end{subfigure}
+\caption{Zrzuty ekranu aplikacji: inwentarz, budynek i statystyki.}
+\end{figure}
+
+\begin{description}
+  \item[Inwentarz (FR5.1--FR5.3).] Liczba krasnali dostępnych, umieszczonych w budynkach i zebranych łącznie oraz siatka krasnali z filtrami \emph{Wszystkie / Dostępne / W budynkach}. Dotknięcie krasnala umieszczonego w budynku otwiera ekran tego budynku (FR3.8).
+  \item[Budynek (FR3.1--FR3.4).] Podgląd obrysu na mapie, kierunek kontrolujący budynek i liczba krasnali umieszczonych przez poszczególne kierunki. Podpowiedź wylicza, ilu krasnali brakuje do przejęcia budynku, zgodnie z zaakceptowaną zasadą: trzeba mieć więcej krasnali niż lider, a remis zostawia budynek dotychczasowemu właścicielowi.
+  \item[Statystyki terytorium (FR6).] Udział kierunków w kontroli 50~budynków, ranking kierunków według liczby budynków i krasnali oraz wkład gracza w wynik jego kierunku.
+\end{description}
+
+Przyciski \emph{Zbierz} i \emph{Umieść krasnala} są już na swoich miejscach, ale ich działanie wymaga serwera, który zweryfikuje pozycję gracza (Sprint~4). Na razie wyświetlają komunikat wersji demonstracyjnej.
+
+\section{Weryfikacja}
+
+\begin{table}[H]
+\centering
+\caption{Realizacja wymagań w Sprincie 2}
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Wymagania} & \textbf{Realizacja} \\
+\midrule
+FR1.1, FR1.2, FR1.4, FR1.10 & mapa OSM, obrysy i kody budynków, legenda, przejścia do ekranów \\
+FR3.8, FR4.1--FR4.3 & ekran budynku otwierany z mapy i z inwentarza, UUID, wybór kierunku \\
+FR2--FR6 & ekrany na danych przykładowych zgodne z makietami \\
+FR8.1--FR8.4 & zapytania Overpass, zrzuty GeoJSON, import do PostGIS, słownik kierunków \\
+NFR3.1, NFR8.4, NFR9.1 & indeksy GiST, wersjonowane migracje, \texttt{docker compose} \\
+NFR1.1, NFR6.1, NFR6.2 & Android 8.0 lub nowszy, orientacja pionowa, układ i kolory z makiet \\
+NFR10.1, NFR10.2 & atrybucja OpenStreetMap, identyfikujący nagłówek User-Agent kafelków \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{itemize}
+    \item \textbf{Serwer:} 6~testów (\texttt{cargo test}) sprawdza normalizację kodów budynków, odczyt GeoJSON i poprawność zapisanych zrzutów; \texttt{cargo clippy} nie zgłasza ostrzeżeń.
+    \item \textbf{Aplikacja:} 14~testów (\texttt{flutter test}) sprawdza normalizację kodów (te same przypadki co w serwerze), odczyt zrzutów, zasady przejmowania budynków, odmianę liczebników, spójność danych przykładowych i ekran wyboru kierunku; \texttt{flutter analyze} nie zgłasza uwag.
+    \item \textbf{Środowisko:} baza i serwer uruchomione przez \texttt{docker compose}, import wykonany dwukrotnie, aplikacja zbudowana jako plik APK i uruchomiona na emulatorze.
+\end{itemize}
+
+W Sprincie~3 serwer udostępni API (budynki, krasnale w promieniu 500~m, rejestracja gracza), a aplikacja zastąpi dane przykładowe danymi z serwera i odczytem pozycji GPS.
+
+\end{document}

@@ -1,0 +1,60 @@
+# Local environment: PostGIS database + game server (NFR9.1).
+#   cp .env.example .env          # then set POSTGRES_PASSWORD
+#   docker compose up -d --build  # database + server on http://localhost:8080
+#   docker compose run --rm importer   # load database/data/*.geojson (FR8.3)
+name: krasnale
+
+x-backend-build: &backend-build
+  context: .
+  dockerfile: backend/Dockerfile
+
+x-database-url: &database-url
+  DATABASE_URL: postgres://${POSTGRES_USER:-krasnale}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-krasnale}
+
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-krasnale}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-krasnale}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  backend:
+    build: *backend-build
+    image: krasnale-backend:dev
+    restart: unless-stopped
+    environment:
+      <<: *database-url
+      BIND_ADDR: 0.0.0.0:8080
+      RUST_LOG: ${RUST_LOG:-info}
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  importer:
+    build: *backend-build
+    image: krasnale-backend:dev
+    command: ["import"]
+    environment:
+      <<: *database-url
+    volumes:
+      - ./database/data:/app/database/data:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: ["tools"]
+
+volumes:
+  db-data:

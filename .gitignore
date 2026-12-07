@@ -1,0 +1,16 @@
+# Secrets
+.env
+
+# Rust
+backend/target/
+
+# Flutter
+mobile/android/.kotlin/
+
+# LaTeX build files (sources and the final MSI_RAPORT_N.pdf are kept)
+raporty/**/*.aux
+raporty/**/*.log
+raporty/**/*.out
+raporty/**/*.toc
+raporty/**/*.synctex.gz
+raporty/sprint*/*.pdf

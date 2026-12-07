@@ -1,0 +1,46 @@
+name: krasnale
+description: "Krasnale PWr - gra terenowa o zbieraniu krasnali i podbijaniu PWr"
+publish_to: 'none'
+version: 0.2.0+2
+
+environment:
+  sdk: ^3.14.2
+
+# Only packages supporting both Android and iOS (see AGENTS.md).
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  flutter_map: ^8.4.0
+  latlong2: ^0.10.1
+  go_router: ^18.1.5
+  flutter_riverpod: ^3.5.0
+  shared_preferences: ^2.5.6
+  uuid: ^4.6.0
+  url_launcher: ^6.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    # Copies of database/data/*.geojson - the sample game state reads them until Sprint 3.
+    - assets/data/
+
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/inter/Inter-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/inter/Inter-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/inter/Inter-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/inter/Inter-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/inter/Inter-ExtraBold.ttf
+          weight: 800
