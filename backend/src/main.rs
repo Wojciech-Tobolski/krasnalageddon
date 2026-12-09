@@ -18,7 +18,7 @@ async fn main() -> Result<()> {
 
     let listener = tokio::net::TcpListener::bind(config.bind_addr).await?;
     tracing::info!(addr = %config.bind_addr, "server listening");
-    axum::serve(listener, routes::router(pool))
+    axum::serve(listener, routes::router(pool, config.game))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
