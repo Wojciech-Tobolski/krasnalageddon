@@ -1,0 +1,213 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[polish]{babel}
+\usepackage{graphicx}
+\usepackage{tabularx}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{subcaption}
+\usepackage{tikz}
+\usetikzlibrary{positioning, arrows.meta, shapes.geometric}
+\geometry{a4paper, margin=2.5cm}
+
+\title{Raport ze Sprintu 3: backend, komunikacja API}
+\author{Adam Krzywicki, Wojciech Tobolski}
+
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    {\large \textbf{Politechnika Wrocławska}}\\[0.2cm]
+    {\large Wydział Informatyki i Telekomunikacji}\\[0.2cm]
+    {\large Informatyka stosowana, studia II stopnia}\\[0.5cm]
+
+    {\large Mobilne systemy informatyczne - Projekt}\\[1.5cm]
+
+    {\Large \textbf{Raport ze Sprintu 3: Backend, komunikacja API}}\\[1.5cm]
+
+    {\LARGE \textbf{Gra przestrzenna o zbieraniu krasnali i podbijaniu PWR-u}}\\[2cm]
+
+    \begin{flushleft}
+        \textbf{Autorzy:}\\
+        Adam Krzywicki \hspace{1cm} Nr albumu: 272523\\
+        Wojciech Tobolski \hspace{0.7cm} Nr albumu: 259357\\
+    \end{flushleft}
+
+    \vspace{2cm}
+
+    \begin{flushleft}
+        \textbf{Prowadzący:}\\
+        dr inż. Zbigniew Telec
+    \end{flushleft}
+
+    \vfill
+    Wrocław, 8 grudnia 2026
+\end{titlepage}
+
+% --- Spis treści ---
+\tableofcontents
+\newpage
+
+\section{Architektura serwera}
+
+W Sprincie~3 rozbudowaliśmy serwer w języku Rust (framework Axum~0.8, SQLx~0.8) ze szkieletu zawierającego jedynie \texttt{/health} do pełnej warstwy REST API w przestrzeni nazw \texttt{/api/v1} (NFR1.3). Serwer stanowi jedyne źródło prawdy o stanie gry (NFR2.1) i przechowuje wszystkie parametry rozgrywki w centralnej konfiguracji \texttt{GameConfig} (NFR8.5), nadpisywanej przez zmienne środowiskowe opisane w \texttt{.env.example} (NFR9.2).
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rectangle, minimum width=2.6cm, minimum height=1.2cm, align=center, rounded corners=2pt, font=\small},
+  db/.style={draw, cylinder, shape border rotate=90, aspect=0.2, minimum width=2.6cm, minimum height=1.85cm, align=center, font=\small},
+  ext/.style={draw, ellipse, minimum width=2.4cm, minimum height=1cm, align=center, dashed, font=\small},
+  arr/.style={-{Stealth}, thick},
+  lbl/.style={font=\scriptsize, align=center}
+]
+\node[ext] (client) {Klient HTTP\\(apka / curl)};
+\node[box, right=2.6cm of client] (router) {Router Axum\\\texttt{/api/v1/*}\\(\texttt{TraceLayer})};
+\node[box, right=1.3cm of router] (extract) {Ekstraktory\\\texttt{CurrentPlayer}\\\texttt{JsonBody}, \texttt{validation}};
+\node[box, below=1.3cm of extract] (handlers) {Handlery\\\texttt{config}, \texttt{majors}, \texttt{players}\\\texttt{positions}, \texttt{dwarves}, \texttt{buildings}};
+\node[box, left=1.3cm of handlers] (cfg) {\texttt{AppState}\\\texttt{PgPool}\\ \texttt{GameConfig}};
+\node[db, below=1.3cm of cfg] (pg) {PostgreSQL\\+ PostGIS\\(indeksy GiST)};
+
+\draw[arr] (client.15) -- node[lbl, above=2pt] {JSON\\+ \texttt{X-Player-Id}} (router.165);
+\draw[arr] (router.195) -- node[lbl, below=2pt] {JSON /\\\texttt{ApiError}} (client.345);
+\draw[arr] (router) -- (extract);
+\draw[arr] (extract) -- (handlers);
+\draw[arr] (cfg) -- (handlers);
+\draw[arr] (handlers.south) |- node[lbl, right, pos=0.25] {SQLx (zapytania\\parametryzowane)} (pg.east);
+\end{tikzpicture}
+\caption{Architektura serwera REST API i przepływ obsługi żądania w Sprincie~3.}
+\end{figure}
+
+\noindent\textbf{Podział modułów w katalogu \texttt{backend/src/}:}
+\begin{itemize}
+    \item \textbf{\texttt{config.rs}:} wczytywanie adresu nasłuchu, adresu bazy oraz trzynastu parametrów gry z sekcji~4.1 wymagań (m.in. zasięg zbierania 30~m, promień wyszukiwania 500~m, tolerancja budynku 10~m, retencja historii pozycji 24~h) wraz z walidacją dodatnich wartości.
+    \item \textbf{\texttt{auth.rs}:} identyfikacja gracza nagłówkiem \texttt{X-Player-Id} przez ekstraktory \texttt{PlayerId} i \texttt{CurrentPlayer} (w Sprincie~5 zastąpi ją token \texttt{Bearer}). Brak nagłówka lub nieistniejący UUID zwraca status~401, a niepoprawny format UUID -- status~400.
+    \item \textbf{\texttt{validation.rs}:} sprawdzanie poprawności danych wejściowych (NFR2.5): zakresów WGS84 (\texttt{lat} $\in [-90, 90]$, \texttt{lon} $\in [-180, 180]$), nieujemnej dokładności \texttt{accuracy\_m} oraz wieku odczytu \texttt{age\_s}.
+    \item \textbf{\texttt{error.rs}:} jednolity typ \texttt{ApiError} zwracający JSON z polami \texttt{error} i \texttt{message} (NFR4.6) oraz ekstraktory \texttt{JsonBody}, \texttt{QueryParams} i \texttt{PathParam} formatujące błędy parsowania w tym samym formacie.
+    \item \textbf{\texttt{routes/}:} osobne moduły handlerów (\texttt{health}, \texttt{config}, \texttt{majors}, \texttt{players}, \texttt{positions}, \texttt{dwarves}, \texttt{buildings}) z parametryzowanymi zapytaniami SQLx.
+\end{itemize}
+
+\section{Interfejs REST API}
+
+Wszystkie endpointy gry działają pod prefiksem \texttt{/api/v1} i wymieniają dane w formacie JSON (UTF-8, znaczniki czasu RFC~3339 w strefie UTC). Pełną specyfikację z przykładami żądań i odpowiedzi zawiera plik \texttt{docs/API.md} (NFR8.6).
+
+\begin{table}[H]
+\centering
+\caption{Zaimplementowane endpointy REST API (Sprint~3)}
+\begin{tabularx}{\textwidth}{l c X l}
+\toprule
+\textbf{Metoda i ścieżka} & \textbf{Nagłówek} & \textbf{Opis} & \textbf{Wymagania} \\
+\midrule
+\texttt{GET /health} & nie & stan bazy i liczba zaimportowanych obiektów & NFR4.5 \\
+\texttt{GET /api/v1/config} & nie & parametry gry potrzebne klientowi & FR1, FR2, FR7 \\
+\texttt{GET /api/v1/majors} & nie & kierunki z kolorem i liczbą graczy & FR4.2 \\
+\texttt{POST /api/v1/players} & nie & rejestracja UUID i kierunku (idempotentna) & FR4.4, FR4.5 \\
+\texttt{GET /api/v1/me} & tak & profil gracza i liczniki do górnego paska & FR1.8 \\
+\texttt{POST /api/v1/positions} & tak & zapis pozycji GPS i retencja historii & FR7.2, FR7.3 \\
+\texttt{GET /api/v1/dwarves} & tak & krasnale w promieniu 500~m z flagą zebrania & FR1.6 \\
+\texttt{GET /api/v1/dwarves/\{id\}} & tak & szczegóły krasnala (opcjonalnie \texttt{lat}, \texttt{lon}) & FR2.1 \\
+\texttt{GET /api/v1/buildings} & nie & obrysy GeoJSON 50~budynków i kontrola & FR1.2, FR1.3 \\
+\texttt{GET /api/v1/buildings/\{id\}} & nie & szczegóły budynku i krasnale wg kierunków & FR3.1, FR3.2 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\noindent\textbf{Rejestracja i niezmienność kierunku:}
+Żądanie \texttt{POST /api/v1/players} sprawdza istnienie wybranego kierunku (\texttt{422} przy błędnym identyfikatorze) i wstawia rekord z \texttt{ON CONFLICT (id) DO NOTHING}. Pierwsza rejestracja zwraca \texttt{201 Created}, ponowne wywołanie z tym samym kierunkiem zwraca idempotentnie \texttt{200 OK}, natomiast próba zmiany kierunku kończy się błędem \texttt{409 Conflict} (\texttt{major\_already\_chosen}), realizując wymaganie FR4.5.
+
+\begin{table}[H]
+\centering
+\caption{Kody błędów HTTP i wybrane kody aplikacyjne (NFR4.6)}
+{\small
+\begin{tabularx}{\textwidth}{c p{5.4cm} X}
+\toprule
+\textbf{HTTP} & \textbf{Pole \texttt{error}} & \textbf{Sytuacja} \\
+\midrule
+400 & \texttt{invalid\_player\_id}, \texttt{invalid\_coordinates}, \texttt{invalid\_query}, \texttt{invalid\_path\_param} & błędny nagłówek UUID, współrzędne poza zakresem lub niepoprawne parametry \\
+401 & \texttt{missing\_player\_id}, \texttt{player\_not\_found} & brak nagłówka \texttt{X-Player-Id} lub niezarejestrowany gracz \\
+404 & \texttt{dwarf\_not\_found}, \texttt{building\_not\_found} & brak zasobu o podanym identyfikatorze \\
+409 & \texttt{major\_already\_chosen} & próba zmiany kierunku dla zarejestrowanego UUID \\
+422 & \texttt{major\_not\_found}, \texttt{invalid\_accuracy}, \texttt{invalid\_age}, \texttt{invalid\_json} & nieistniejący kierunek lub niepoprawna wartość pola \\
+500 & \texttt{internal\_error} & nieoczekiwany błąd serwera (szczegóły wyłącznie w logach) \\
+\bottomrule
+\end{tabularx}
+}
+\end{table}
+
+Endpointy zmieniające stan rozgrywki (\texttt{POST /api/v1/dwarves/\{id\}/collect} oraz \texttt{POST /api/v1/buildings/\{id\}/dwarves}) wraz z walidacją przeskoków pozostają poza zakresem Sprintu~3 i zostaną dodane w Sprincie~4.
+
+\section{Zapytania przestrzenne w PostGIS}
+
+Współrzędne przekazywane w JSON mają postać pól \texttt{lat} i \texttt{lon} (WGS84, EPSG:4326). Po stronie PostGIS punkty są konstruowane w odwrotnej kolejności argumentów jako \texttt{ST\_SetSRID(ST\_MakePoint(lon, lat), 4326)::geography}, dzięki czemu wszystkie odległości i promienie są liczone w metrach na elipsoidzie.
+
+\noindent\textbf{Wyszukiwanie krasnali w okolicy gracza (\texttt{GET /api/v1/dwarves?lat=\&lon=}):}
+{\small
+\begin{verbatim}
+SELECT d.id, d.name,
+       ST_Y(d.location::geometry) AS lat,
+       ST_X(d.location::geometry) AS lon,
+       ST_Distance(d.location,
+           ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography) AS distance_m,
+       (pd.dwarf_id IS NOT NULL) AS collected,
+       nb.code AS near_building
+FROM dwarves d
+LEFT JOIN player_dwarves pd ON pd.dwarf_id = d.id AND pd.player_id = $3
+LEFT JOIN LATERAL (
+    SELECT b.code FROM buildings b
+    WHERE ST_DWithin(b.geom, d.location, $5)
+    ORDER BY ST_Distance(b.geom, d.location) ASC LIMIT 1
+) nb ON true
+WHERE ST_DWithin(d.location,
+    ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, $4)
+ORDER BY distance_m ASC, d.id ASC;
+\end{verbatim}
+}
+
+\begin{description}
+  \item[Indeksy GiST (NFR3.1).] Bezpośrednie wywołanie \texttt{ST\_DWithin} na kolumnach typu \texttt{geography} pozwala planiście PostgreSQL użyć indeksów \texttt{dwarves\_location\_gix} (promień 500~m) i \texttt{buildings\_geom\_gix} (najbliższy budynek w promieniu 100~m w podzapytaniu \texttt{LATERAL}). Plan \texttt{EXPLAIN (ANALYZE, BUFFERS)} dla pozycji w C-13 potwierdził \texttt{Bitmap Index Scan} na \texttt{dwarves\_location\_gix} (37~kandydatów z~700, 23~wyniki w 500~m) oraz \texttt{Index Scan} na \texttt{buildings\_geom\_gix}, przy czasie wykonania ok.~13,4~ms.
+  \item[Geometria budynków (\texttt{GET /api/v1/buildings}).] Obrysy 50~budynków zwracamy w formacie GeoJSON \texttt{MultiPolygon} funkcją \texttt{ST\_AsGeoJSON}, a rozkład krasnali według kierunków pobieramy z widoku \texttt{building\_major\_counts}. Przy remisie w \texttt{GET /api/v1/buildings/\{id\}} na pierwszym miejscu prezentowany jest bieżący właściciel budynku.
+  \item[Szczegóły krasnala (\texttt{GET /api/v1/dwarves/\{id\}}).] Po przekazaniu opcjonalnej pary \texttt{lat} i \texttt{lon} serwer oblicza bieżącą odległość \texttt{distance\_m} i pomocniczą flagę \texttt{in\_range}; bez współrzędnych pole \texttt{distance\_m} ma wartość \texttt{null}.
+\end{description}
+
+\section{Odbiór i zapis pozycji gracza}
+
+Wymagania FR7.2 i FR7.3 oraz wymagania prywatności NFR5.1--NFR5.2 realizuje endpoint \texttt{POST /api/v1/positions} wraz z parametrami częstotliwości udostępnianymi w \texttt{GET /api/v1/config}.
+
+\noindent\textbf{Przebieg obsługi zgłoszenia pozycji:}
+\begin{itemize}
+    \item \textbf{Walidacja wejścia:} serwer odrzuca współrzędne spoza zakresu WGS84, ujemne lub niefinitywne wartości \texttt{accuracy\_m} oraz \texttt{age\_s}. Czas przyjęcia \texttt{received\_at} wyznacza wyłącznie zegar bazy danych (NFR2.3).
+    \item \textbf{Zapis transakcyjny:} w jednej transakcji SQL serwer zapisuje punkt (\texttt{geography}) wraz z dokładnością i flagą \texttt{is\_mocked} w tabeli \texttt{player\_positions}, aktualizuje pole \texttt{last\_seen\_at} oraz usuwa wpisy starsze niż 24~h.
+    \item \textbf{Parametry dla aplikacji mobilnej:} \texttt{GET /api/v1/config} przekazuje progi wysyłania pozycji (co 10~s po przesunięciu o co najmniej 10~m) i odświeżania krasnali (co 100~m), ograniczając zużycie baterii i transferu (NFR7).
+    \item \textbf{Przygotowanie pod Sprint~4:} historia w \texttt{player\_positions} oraz progi prędkości (150~km/h) i blokady (5~min) z \texttt{GameConfig} posłużą w Sprincie~4 do wykrywania przeskoków (NFR2.2).
+\end{itemize}
+
+\section{Weryfikacja}
+
+\begin{table}[H]
+\centering
+\caption{Realizacja wymagań backendowych w Sprincie 3}
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Wymagania} & \textbf{Realizacja} \\
+\midrule
+FR1.6, FR1.8 & \texttt{GET /api/v1/dwarves?lat=\&lon=} (500~m, flaga \texttt{collected}), \texttt{GET /api/v1/me} \\
+FR2.1, FR3.1, FR3.2 & \texttt{GET /api/v1/dwarves/\{id\}}, \texttt{GET /api/v1/buildings} i \texttt{GET /api/v1/buildings/\{id\}} \\
+FR4.2, FR4.4, FR4.5 & \texttt{GET /api/v1/majors}, \texttt{POST /api/v1/players} (idempotentna rejestracja, blokada zmiany kierunku) \\
+FR7.2, FR7.3 & \texttt{POST /api/v1/positions} z zapisem do \texttt{player\_positions} i usuwaniem wpisów starszych niż 24~h \\
+NFR1.3, NFR2.1, NFR2.5 & REST/JSON pod \texttt{/api/v1}, walidacja wejścia, zapytania parametryzowane SQLx \\
+NFR3.1, NFR4.5, NFR4.6 & indeksy GiST w zapytaniach \texttt{ST\_DWithin}, \texttt{/health}, jednolity format błędów JSON \\
+NFR5.1, NFR5.2 & brak danych osobowych, retencja historii pozycji 24~h, brak udostępniania pozycji innym \\
+NFR8.5, NFR8.6, NFR9.2 & centralny \texttt{GameConfig}, zmienne w \texttt{.env.example}, dokumentacja \texttt{docs/API.md} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{itemize}
+    \item \textbf{Analiza statyczna i testy jednostkowe:} \texttt{cargo fmt {-}{-}check} oraz \texttt{cargo clippy {-}{-}all-targets {-}{-} -D warnings} bez ostrzeżeń; 15~testów jednostkowych i routerowych (\texttt{cargo test}) sprawdza konfigurację, walidację danych, format błędów JSON, ekstraktor \texttt{X-Player-Id} i zrzuty OSM.
+    \item \textbf{Test integracyjny na PostGIS i testy ręczne:} test integracyjny (\texttt{cargo test {-}{-}test api {-}{-} {-}{-}ignored}, czas 0,18~s) oraz żądania HTTP na działającym stosie \texttt{docker compose} (PostGIS~17 + serwer Axum po imporcie 700~krasnali i 50~budynków) potwierdziły wszystkie 10~endpointów: rejestrację gracza (201, 200, 409, 422), profil \texttt{/me}, zapis pozycji z czyszczeniem przeterminowanych wpisów, wyszukiwanie krasnali wokół C-13 (23~krasnale, najbliższy Wykształciuch w odległości 23,6~m) oraz obrysy i szczegóły budynków.
+\end{itemize}
+
+\end{document}
