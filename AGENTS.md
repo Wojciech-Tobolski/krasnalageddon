@@ -88,7 +88,7 @@ Plan łączy harmonogram kursu (`wymagania/plan_projektu.md`) z planem zespołu 
 | 0 | 2 | wybór tematu, opis funkcjonalności, wstępna architektura | temat, FR1–FR6, stos, plan, ryzyka | oddany (14.10.2026) |
 | 1 | 3–4 | makiety UI, struktura aplikacji, repozytorium Git | diagram architektury, makiety 6 ekranów, mapa nawigacji | oddany; „struktura bazy GIS” z planu zespołu przeszła do Sprintu 2 |
 | 2 | 5–6 | podstawowy interfejs, nawigacja, model danych | aplikacja Flutter (motyw, nawigacja, 6 ekranów na danych przykładowych, mapa OSM z obrysami 50 budynków); schemat PostGIS w migracjach; zapytania Overpass, zrzuty (700 krasnali, 50 budynków) i importer; serwer z `/health` w `docker compose` | zrobiony (7.12.2026): `raporty/MSI_RAPORT_2.pdf`, `raporty/raport_sprint2_overleaf.zip` |
-| 3 | 7–8 | backend, komunikacja API | serwer Axum (REST), zapytania przestrzenne, rejestracja gracza (UUID i kierunek), odczyt GPS i wysyłanie pozycji, krasnale z promienia 500 m na mapie, `docs/API.md` | do zrobienia |
+| 3 | 7–8 | backend, komunikacja API | serwer Axum (REST `/api/v1`), zapytania przestrzenne, rejestracja gracza (UUID i kierunek), zapis pozycji GPS z retencją, `docs/API.md`; komunikacja po stronie aplikacji Flutter (GPS, klient HTTP) poza zakresem części serwerowej | backend gotowy (8.12.2026): `docs/API.md`, `raporty/MSI_RAPORT_3.pdf`, `raporty/raport_sprint3_overleaf.zip`; integracja klienta Flutter do zrobienia po stronie aplikacji |
 | 4 | 9–10 | logika biznesowa, integracja frontend–backend | zbieranie krasnali, umieszczanie w budynkach, reguły przejęcia, walidacja przeskoków, tryb deweloperski, testy reguł | do zrobienia |
 | 5 | 11–12 | autoryzacja użytkownika, rozwój funkcjonalności | token dostępu dla UUID, ostateczny wybór kierunku, inwentarz i statystyki na prawdziwych danych | do zrobienia |
 | 6 | 13–14 | optymalizacja, UX/UI, testy i stabilizacja | klasteryzacja, pamięć podręczna, obsługa braku sieci i GPS, limity żądań, testy, plik APK | do zrobienia |
@@ -115,7 +115,7 @@ Odbiornik GPS ──► Aplikacja mobilna (Flutter, Android) ◄── kafelki O
 | Warstwa | Technologia (z raportów) | Biblioteki |
 |---|---|---|
 | Aplikacja | Flutter 3.50 (Dart 3.14), Android 8.0+ | w użyciu: `material_ui`, `flutter_map` 8.4 i `latlong2` (mapa OSM), `go_router` 18 (nawigacja), `flutter_riverpod` 3 (stan), `shared_preferences` (UUID, kierunek), `uuid`, `url_launcher`; planowane: `geolocator` (Sprint 3), `dio` (Sprint 3), `flutter_secure_storage` (Sprint 5), wtyczka klasteryzacji do `flutter_map` (Sprint 6). Bez generatorów kodu (`build_runner`). |
-| Serwer | Rust (edition 2024), Axum | w użyciu: `axum` 0.8, `tokio`, `tower-http` (logowanie żądań), `sqlx` 0.8 (PostgreSQL, migracje), `serde`, `serde_json`, `tracing`, `anyhow`, `dotenvy`; planowane: `uuid`, `chrono` |
+| Serwer | Rust (edition 2024), Axum | w użyciu: `axum` 0.8, `tokio`, `tower-http` (logowanie żądań), `sqlx` 0.8 (PostgreSQL, migracje), `serde`, `serde_json`, `uuid`, `chrono`, `tracing`, `anyhow`, `dotenvy` |
 | Baza | PostgreSQL + PostGIS | obraz Docker `postgis/postgis:17-3.5`, indeksy GiST |
 | Dane | OpenStreetMap, Overpass Turbo | zapytania Overpass QL i zrzuty GeoJSON w repozytorium |
 | Raporty | LaTeX | pdfLaTeX: MiKTeX lokalnie lub Overleaf |
@@ -135,10 +135,10 @@ krasnalageddon/
 │   ├── src/
 │   │   ├── main.rs             # binarka "server"
 │   │   ├── bin/import.rs       # binarka "import" (FR8.3)
-│   │   ├── lib.rs, config.rs, db.rs
+│   │   ├── lib.rs, config.rs, db.rs, auth.rs, error.rs, validation.rs
 │   │   ├── import.rs           # odczyt GeoJSON, normalizacja kodów, upsert do PostGIS
-│   │   └── routes/             # mod.rs (router), health.rs; planowane: API ze Sprintu 3
-│   └── tests/data_dumps.rs     # sprawdzenie zapisanych zrzutów
+│   │   └── routes/             # mod.rs, health, config, majors, players, positions, dwarves, buildings
+│   └── tests/                  # data_dumps.rs, api.rs (unit/router + PostGIS integration)
 ├── database/
 │   ├── migrations/             # 0001_schema.sql, 0002_majors.sql (sqlx)
 │   ├── overpass/               # krasnale.overpassql, budynki_pwr.overpassql, fetch_overpass.py
@@ -153,7 +153,7 @@ krasnalageddon/
 │   │   │                       # game_repository, session (UUID), providers (Riverpod)
 │   │   └── features/           # onboarding/, shell/, map/, dwarf/, building/, inventory/, stats/
 │   └── test/                   # geojson_test, game_test, onboarding_test
-├── docs/                       # WYMAGANIA.md; planowane: API.md (Sprint 3)
+├── docs/                       # WYMAGANIA.md, API.md
 ├── raporty/                    # MSI_RAPORT_N.pdf, raport_sprintN_overleaf.zip, sprintN/ (źródła)
 │   └── narzedzia/              # zrzuty_ekranow.py (zrzuty ekranów z emulatora do raportów)
 └── wymagania/                  # materiały od prowadzącego
